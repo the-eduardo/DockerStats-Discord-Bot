@@ -194,6 +194,14 @@ func TestHandleModalAuditaComoNaoConfirmadoQuandoAindaRodando(t *testing.T) {
 	if strings.Contains(sent, "\\u2705 executado") || strings.Contains(sent, "✅ executado") {
 		t.Fatalf("auditoria gravou sucesso (✅ executado) com o exec ainda Running: %q", sent)
 	}
+	// Controle negativo do ramo de corte pelo prazo (ops.go, case
+	// `exitCode < 0 && ctx.Err() != nil`): aqui o -1 vem do guard de Running,
+	// com o prazo INTACTO. Sem o ctx.Err() na condição, este exec (e o do
+	// inspect que falhou) seria auditado como "interrompido no prazo" e
+	// acusaria processo órfão onde não há corte nenhum.
+	if strings.Contains(sent, "interrompido") {
+		t.Fatalf("exec ainda Running foi auditado como cortado pelo prazo: %q", sent)
+	}
 }
 
 // efemeroConteudo decodifica os corpos gravados e devolve o campo "content"
