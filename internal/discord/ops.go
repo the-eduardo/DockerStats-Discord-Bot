@@ -336,6 +336,18 @@ func (b *Bot) handleModal(i *discordgo.InteractionCreate) {
 	case exitCode > 0:
 		result = fmt.Sprintf("❌ exit code %d", exitCode)
 		body = execBody(cmd, name, out)
+	case exitCode < 0 && ctx.Err() != nil:
+		// O corte pelo prazo (dockerx/ops.go: att.Close no ctx.Done) devolve
+		// -1 igual às outras duas causas de "desconhecido" (inspect que falhou,
+		// exec ainda Running), e a auditoria gravava a MESMA frase para as
+		// três. É justamente o caso que mais interessa num incidente: a API do
+		// Docker não tem kill de exec, então o processo pode seguir rodando no
+		// container depois do corte (ping, tail -f, script travado) e a trilha
+		// forense precisa dizer isso — a resposta efêmera que avisa é descartada
+		// pelo Discord. ctx.Err() distingue o corte das outras duas: o cancel
+		// está em defer, logo só a expiração do prazo preenche o erro aqui.
+		result = fmt.Sprintf("⚠️ interrompido no prazo de %s: o processo pode seguir rodando no container", execTimeout)
+		body = execBody(cmd, name, out)
 	case exitCode < 0:
 		result = "⚠️ executado, exit code não confirmado"
 		body = execBody(cmd, name, out)

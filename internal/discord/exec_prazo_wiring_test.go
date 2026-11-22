@@ -136,4 +136,18 @@ func TestHandleModalExecPenduradoRespondeNoPrazo(t *testing.T) {
 	if strings.Contains(result, "✅") {
 		t.Fatalf("auditoria não pode marcar sucesso num exec interrompido pelo prazo: %q", result)
 	}
+	// A trilha forense (o embed DURÁVEL, não a resposta efêmera) tem que
+	// distinguir o corte pelo prazo das outras duas causas de exit code
+	// desconhecido, e dizer que o processo pode ter ficado órfão no container
+	// — a API do Docker não mata o exec. Sem isto, "exit code não confirmado"
+	// é tudo que o canal de auditoria registra de um ping/tail -f cortado.
+	if !strings.Contains(result, "interrompido no prazo") {
+		t.Fatalf("auditoria não registrou que o exec foi cortado pelo prazo: %q", result)
+	}
+	if !strings.Contains(result, "pode seguir rodando") {
+		t.Fatalf("auditoria não avisa que o processo pode seguir rodando no container: %q", result)
+	}
+	if strings.Contains(result, "exit code não confirmado") {
+		t.Fatalf("auditoria usou a frase genérica das outras causas de -1 no corte pelo prazo: %q", result)
+	}
 }
