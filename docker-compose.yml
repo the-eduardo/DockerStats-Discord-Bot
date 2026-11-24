@@ -4,10 +4,14 @@ services:
     mem_limit: 128m
     pids_limit: 64
     # 3.4 por digest (23/11/2026): HAProxy 3.4.7 + Alpine novo; regras iguais as da v0.5.0/v0.6.0.
-    # CVE-2026-78122 (CONTAINERS=1 libera /containers/{id}/archive|export|top) NAO tem release
-    # corrigida (PR #183 aberto): bloqueada aqui pelo template montado abaixo, gerado por
-    # claude-agents/auditor/proxy_bloqueio.py. Ao trocar a imagem, REGERAR o template a partir
-    # do da imagem nova e rodar auditor/sonda_proxy.sh. Arquivo montado: editar NO LUGAR, nunca mv.
+    # O template montado abaixo e gerado por claude-agents/auditor/proxy_bloqueio.py --perfil dsbot:
+    # (1) bloqueia a CVE-2026-78122 (CONTAINERS=1 libera /containers/{id}/archive|export|top; sem
+    # release corrigida, PR #183 aberto); (2) ALLOWLIST (24/11/2026): as variaveis abaixo sao por
+    # PREFIXO e liberariam create/kill/update/attach e exec em qualquer conteiner; o template so
+    # deixa passar o que internal/dockerx chama e nega exec nos conteineres que alcancam o host
+    # (por nome e por ID). Endpoint novo no bot = acrescentar no gerador e regerar, senao 403.
+    # Ao trocar a imagem, REGERAR a partir do template da imagem nova e rodar auditor/sonda_proxy.sh.
+    # Arquivo montado: editar NO LUGAR, nunca mv.
     image: tecnativa/docker-socket-proxy:3.4@sha256:027f9fa5ee70be5836eeaa10ce889d7a83f34a8db16a7f412818b92997e0beab
     container_name: dsbot-socket-proxy
     restart: unless-stopped
@@ -19,10 +23,8 @@ services:
       - POST=1
       # /exec/{id}/start e /exec/{id}/json (segunda perna do /exec).
       - EXEC=1
-      # pause/unpause explicitos (autorizado pelo Eduardo, v0.5.0). Hoje sao
-      # redundantes: a regra de CONTAINERS=1 casa ^/containers sem ancora final
-      # e ja libera /containers/{id}/pause; ficam declarados para quando
-      # CONTAINERS for restringido.
+      # pause/unpause explicitos (autorizado pelo Eduardo, v0.5.0). Redundantes com
+      # CONTAINERS=1 (prefixo ^/containers); quem restringe de fato e o allowlist do template.
       - ALLOW_PAUSE=1
       - ALLOW_UNPAUSE=1
       # GET /info (NCPU/MemTotal).
