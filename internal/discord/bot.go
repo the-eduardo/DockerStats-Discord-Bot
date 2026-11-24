@@ -232,12 +232,14 @@ func esperaAuditoria(wg *sync.WaitGroup, prazo time.Duration) bool {
 
 func (b *Bot) Stop() {
 	b.dashboard.stop()
-	// Drenar a auditoria ANTES de unregisterCommands: essa remocao dispara 9
-	// DELETE REST sequenciais (um por slash command) e o discordgo retenta
-	// 5xx/dorme no 429, entao a duracao desse laco NAO e limitada — se ele
-	// comer o orcamento de 10s do SIGTERM->SIGKILL do dockerd, o processo leva
-	// SIGKILL antes do POST de auditoria sair, exatamente no cenario (Discord
-	// degradado) em que o registro mais importa. Uma janela de recusa aberta
+	// Drenar a auditoria ANTES de unregisterCommands: essa remocao e uma ida a
+	// REST (1 PUT desde 24/11/2026; eram 9 DELETE sequenciais) e o discordgo
+	// retenta 5xx/dorme no 429, entao a duracao dela NAO e limitada — se ela
+	// comer o orcamento de 30s do SIGTERM->SIGKILL (stop_grace_period do
+	// compose), o processo leva SIGKILL antes do POST de auditoria sair,
+	// exatamente no cenario (Discord degradado) em que o registro mais importa.
+	// Em producao, 23/11/2026, o shutdown com os 9 DELETE levou 22s dos 30
+	// disponiveis com o Discord saudavel. Uma janela de recusa aberta
 	// vira POST agora: sem isso, um restart no meio de uma rajada perde o
 	// registro agregado (o mesmo defeito que motivou esta mudanca, so que na
 	// recusa em vez da acao).

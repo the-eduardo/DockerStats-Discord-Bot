@@ -2,7 +2,6 @@ package discord
 
 import (
 	"net/http"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -13,11 +12,11 @@ import (
 )
 
 // TestStopDrenaAuditoriaAntesDeRemoverComandos prova a ORDEM do shutdown: o
-// POST de auditoria tem que sair ANTES de qualquer DELETE de slash command.
-// unregisterCommands faz 9 DELETE REST sequenciais e o discordgo retenta
-// 5xx/dorme no 429 — duracao NAO limitada — entao rodar isso antes da
-// auditoria arrisca comer o orcamento de 10s do SIGTERM->SIGKILL e perder o
-// registro. Achado da triagem de 31/08/2026.
+// POST de auditoria tem que sair ANTES da remocao dos slash commands.
+// unregisterCommands faz uma ida a REST (1 PUT desde 24/11/2026; eram 9 DELETE
+// sequenciais) e o discordgo retenta 5xx/dorme no 429 — duracao NAO limitada —
+// entao rodar isso antes da auditoria arrisca comer o orcamento de 30s do
+// SIGTERM->SIGKILL e perder o registro. Achado da triagem de 31/08/2026.
 func TestStopDrenaAuditoriaAntesDeRemoverComandos(t *testing.T) {
 	ordem := &ordemTransport{}
 	session, err := discordgo.New("Bot token-de-teste")
@@ -45,8 +44,15 @@ func TestStopDrenaAuditoriaAntesDeRemoverComandos(t *testing.T) {
 	if seq[0] != "POST /api/v9/channels/999/messages" {
 		t.Fatalf("primeira chamada devia ser o POST de auditoria, veio: %q (sequencia completa: %v)", seq[0], seq)
 	}
-	if len(seq) < 2 || !strings.HasPrefix(seq[1], "DELETE") {
-		t.Fatalf("esperava os DELETE de comando logo apos o POST de auditoria; sequencia: %v", seq)
+	// Exatamente 2 chamadas: o POST de auditoria e UM PUT de bulk overwrite.
+	// O teste nao seta GuildID, logo a rota e a global. Asserir o TAMANHO (e nao
+	// so o prefixo de seq[1]) e o que faz este teste pegar a volta aos 9 DELETE
+	// sequenciais, que era o custo medido de 22s no shutdown de 23/11/2026.
+	if len(seq) != 2 {
+		t.Fatalf("esperava 2 chamadas (POST de auditoria + 1 PUT de bulk overwrite), veio %d: %v", len(seq), seq)
+	}
+	if seq[1] != "PUT /api/v9/applications/app/commands" {
+		t.Fatalf("esperava o PUT unico de bulk overwrite logo apos o POST de auditoria; sequencia: %v", seq)
 	}
 }
 

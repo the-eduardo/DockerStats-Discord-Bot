@@ -108,12 +108,28 @@ func (b *Bot) registerCommands() error {
 	return nil
 }
 
-// unregisterCommands limpa os comandos registrados no shutdown.
+// unregisterCommands limpa os comandos do escopo no shutdown, com UM PUT em vez
+// dos 9 DELETE sequenciais de antes. Motivo medido em producao (23/11/2026): o
+// `docker stop` levou 22s de um StopTimeout de 30s, com os 9 DELETE em serie
+// (cada um uma ida a REST, sujeita ao rate limit de rota do Discord) como
+// suspeito dominante; o boot da mesma manha gastou 21s nos 9 Create. Sobravam
+// 8s com o Discord SAUDAVEL — um 429/5xx no laco estoura o orcamento, o processo
+// leva SIGKILL e nem session.Close() nem o Close() dos hosts rodam.
+//
+// MUDANCA DE SEMANTICA: o PUT com lista vazia apaga TODOS os comandos deste app
+// no escopo (guild, ou global se GuildID vazio), nao so os 9 que ESTE boot
+// registrou. Isso tambem limpa comando remanescente de escopo antigo — o que
+// hoje cai no `default` de handleCommand. So seria problema se outra instancia
+// do MESMO app registrasse comandos no mesmo escopo (ex.: bot de dev com o
+// token de producao), o que nao existe no compose nem no codigo.
 func (b *Bot) unregisterCommands() {
-	for _, cmd := range b.registered {
-		if err := b.session.ApplicationCommandDelete(b.session.State.User.ID, b.cfg.GuildID, cmd.ID); err != nil {
-			log.Printf("erro ao remover comando %q: %v", cmd.Name, err)
-		}
+	if len(b.registered) == 0 {
+		return // boot nao registrou nada: nao tocar no Discord
+	}
+	// Slice VAZIA e nao-nil de proposito: `nil` serializa como `null` no corpo
+	// do PUT, e o Discord rejeita em vez de limpar.
+	if _, err := b.session.ApplicationCommandBulkOverwrite(b.session.State.User.ID, b.cfg.GuildID, []*discordgo.ApplicationCommand{}); err != nil {
+		log.Printf("erro ao remover comandos: %v", err)
 	}
 }
 
@@ -167,8 +183,10 @@ func (b *Bot) handleCommand(i *discordgo.InteractionCreate) {
 		// Nome fora dos 9 de commandDefs só chega aqui via registro remanescente
 		// de escopo antigo (guild trocada, ou período sem GuildID = registro
 		// global) ou refactor futuro que tire um comando do commandDefs sem
-		// desregistrar no Discord — unregisterCommands só apaga o que ESTE boot
-		// registrou. Antes deste default a função retornava em silêncio: o dono
+		// desregistrar no Discord — desde 24/11/2026 unregisterCommands limpa o
+		// escopo INTEIRO num PUT, então sobra só o registro feito em OUTRO escopo
+		// (ex.: global, quando hoje se registra por guild), que este shutdown não
+		// alcança. Antes deste default a função retornava em silêncio: o dono
 		// via "This interaction failed" sem log nem auditoria, sem rastro para
 		// diagnosticar. Fail-closed, mesmo padrão do default de handleAction
 		// (components.go): responde para o clique não sumir, registra com %q e
