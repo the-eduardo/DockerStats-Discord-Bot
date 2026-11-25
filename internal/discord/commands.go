@@ -86,20 +86,38 @@ func commandDefs() []*discordgo.ApplicationCommand {
 	}
 }
 
-// registerCommands publica os comandos. Se GuildID estiver setado, registra no
-// servidor (efeito imediato); caso contrário, registra globalmente (pode levar
-// até ~1h para propagar).
+// registerCommands publica os comandos com UM PUT (bulk overwrite), em vez dos
+// 9 ApplicationCommandCreate sequenciais de antes. Se GuildID estiver setado,
+// registra no servidor (efeito imediato); caso contrário, registra globalmente
+// (pode levar até ~1h para propagar).
+//
+// Motivo medido em produção (25/11/2026): o boot gastava ~21s no laço — "host
+// remoto master OK" às 03:02:56Z e "9 slash commands registrados" às 03:03:17Z,
+// e o mesmo intervalo no restart manual das 23:46Z. São 21s em que o painel e o
+// push do Kuma ainda não começaram, porque dashboard.start() só vem depois em
+// Start(). E o laço não era atômico: um 5xx no 6º Create deixava o escopo com 5
+// comandos publicados e devolvia erro de Start() → log.Fatalf em cmd/bot →
+// restart, repetindo o estado parcial. O PUT é atômico: ou os 9 entram, ou
+// nenhum. O shutdown já tinha virado 1 PUT em 24/11 (unregisterCommands abaixo,
+// 22s → 1,4s medidos); o boot ficou com o laço antigo, daí a assimetria.
+//
+// MUDANÇA DE SEMÂNTICA (a mesma do unregisterCommands): o PUT substitui TODA a
+// lista de comandos deste app no escopo, então comando remanescente de escopo
+// antigo — que hoje cai no `default` de handleCommand — desaparece. Isso
+// RESTRINGE a superfície, não a amplia. A trava de visibilidade não muda:
+// commandDefs() segue com DefaultMemberPermissions = &noPerm nos 9, e é
+// justamente o corpo do PUT que o teste novo passou a afirmar.
 func (b *Bot) registerCommands() error {
 	guild := b.cfg.GuildID
-	defs := commandDefs()
-	b.registered = make([]*discordgo.ApplicationCommand, 0, len(defs))
-	for _, cmd := range defs {
-		created, err := b.session.ApplicationCommandCreate(b.session.State.User.ID, guild, cmd)
-		if err != nil {
-			return err
-		}
-		b.registered = append(b.registered, created)
+	// Zerado ANTES da chamada: se o PUT falhar, o guard do unregisterCommands
+	// (len == 0) não toca o Discord no shutdown — nada foi publicado por este
+	// processo, logo não há o que apagar.
+	b.registered = nil
+	created, err := b.session.ApplicationCommandBulkOverwrite(b.session.State.User.ID, guild, commandDefs())
+	if err != nil {
+		return err
 	}
+	b.registered = created
 	scope := "globalmente"
 	if guild != "" {
 		scope = "no servidor " + guild
