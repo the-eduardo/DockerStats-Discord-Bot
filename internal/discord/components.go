@@ -387,9 +387,36 @@ func (b *Bot) handleConfirm(i *discordgo.InteractionCreate, customID string) {
 	// (ex.: container que ignora SIGTERM segura o stop até SHUTDOWN_TIMEOUT).
 	// Sem o defer, o Discord mostra "This interaction failed" mesmo com a
 	// ação concluindo com sucesso.
-	_ = b.session.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
+	//
+	// Fail-closed quando o defer falha, mesmo argumento da decisão D1 do /exec
+	// (ops.go:288, em produção desde 21/11/2026): sem canal de resposta vivo o
+	// operador vê "Esta interação falhou" e o container é parado/reiniciado às
+	// cegas — e o reflexo natural é refazer pelo painel (select → stop →
+	// confirmar), o que entrega um 2º restart. O preço é o lado seguro de um
+	// erro ambíguo (o Discord aceitou e a resposta se perdeu): a ação não roda
+	// e, como o token já foi consumido pelo pop acima, refazer exige confirmar
+	// de novo. Aqui o registro vai para a auditoria além do log — ao contrário
+	// de publishActionResult, runActionAudited NÃO rodou, então não há embed
+	// anterior com que duplicar, e este é o único rastro de que houve um clique
+	// de confirmação em ação destrutiva. Um clique = no máximo um embed, então
+	// não reintroduz a amplificação que derrubou a auditoria de rate limit em
+	// 26/08/2026.
+	if err := b.session.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
 		Type: discordgo.InteractionResponseDeferredMessageUpdate,
-	})
+	}); err != nil {
+		hostLabel := p.hostKey
+		if h := b.hostByKey(p.hostKey); h != nil {
+			hostLabel = h.Label
+		}
+		// errSafe obrigatório: o *url.Error de transporte imprime a URL do
+		// callback, que carrega o token da interação. %q no name porque ele vem
+		// do custom_id do botão (texto livre de quem forja o clique): um "\n"
+		// ali forjaria uma linha de log inteira.
+		log.Printf("confirmação %s %q: defer falhou, ação NAO executada: %s", p.verb, p.name, errSafe(i, err))
+		b.audit(auditEntry{actor: actorName(i), action: p.verb, host: hostLabel, target: p.name,
+			result: "⛔ não executado: resposta ao Discord falhou (" + errSafe(i, err) + ")"})
+		return
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
