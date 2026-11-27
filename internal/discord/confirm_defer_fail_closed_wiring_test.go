@@ -21,16 +21,23 @@ import (
 // prefixCfm)` de onComponent.
 
 // acaoContadaHost sobe um stub da API do Docker que conta os POST de ciclo de
-// vida destrutivo (/containers/{id}/stop e /restart) e responde ao inspect do
-// ensureExists com um container running. O POST responde 500 de propósito:
-// aqui só interessa SE o daemon foi alcançado, não o resultado da ação.
+// vida (/containers/{id}/stop, /restart, /start, /pause e /unpause) e responde
+// ao inspect do ensureExists com um container running. O POST responde 500 de
+// propósito: aqui só interessa SE o daemon foi alcançado, não o resultado da
+// ação. Compartilhado com acao_direta_defer_fail_closed_wiring_test.go, que
+// cobre o ramo start/pause/unpause de handleAction — os testes de confirmação
+// deste arquivo só disparam restart, então contar os verbos diretos não muda o
+// que eles medem.
 func acaoContadaHost(t *testing.T) (*dockerx.Client, *atomic.Int32) {
 	t.Helper()
 	var hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
-		case r.Method == http.MethodPost &&
-			(strings.HasSuffix(r.URL.Path, "/stop") || strings.HasSuffix(r.URL.Path, "/restart")):
+		case r.Method == http.MethodPost && (strings.HasSuffix(r.URL.Path, "/stop") ||
+			strings.HasSuffix(r.URL.Path, "/restart") ||
+			strings.HasSuffix(r.URL.Path, "/start") ||
+			strings.HasSuffix(r.URL.Path, "/pause") ||
+			strings.HasSuffix(r.URL.Path, "/unpause")):
 			hits.Add(1)
 			http.Error(w, `{"message":"stub"}`, http.StatusInternalServerError)
 		case strings.HasSuffix(r.URL.Path, "/_ping"):
