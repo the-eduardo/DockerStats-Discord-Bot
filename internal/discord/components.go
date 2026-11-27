@@ -289,9 +289,39 @@ func (b *Bot) handleAction(i *discordgo.InteractionCreate, customID string) {
 		// interaction failed" mesmo com a ação concluindo. O stop/restart já
 		// tinham sido corrigidos; este ramo (botão de start/pause/unpause)
 		// passou batido nas duas correções anteriores.
-		_ = b.session.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
+		//
+		// Fail-closed quando o defer falha, pelo argumento inteiro registrado em
+		// handleConfirm (:391-403) e na decisão D1 do /exec (ops.go:288): sem
+		// canal de resposta vivo o operador vê "Esta interação falhou" e o
+		// container é iniciado/pausado às cegas, e o reflexo é clicar de novo —
+		// 2º start/pause no daemon. Era o último caminho de ciclo de vida que
+		// ainda falhava aberto.
+		//
+		// Aqui o registro vai para a auditoria além do log, como no
+		// handleConfirm e ao contrário de publishActionResult: runActionAudited
+		// NÃO rodou, então não há embed anterior com que duplicar, e este é o
+		// único rastro de que houve um clique em ação de ciclo de vida. Fica
+		// fora do limiter porque o volume é o mesmo do caminho de SUCESSO (1
+		// embed por clique autorizado do owner) — não a amplificação N-para-N
+		// que derrubou a auditoria de rate limit em 26/08/2026, onde o limiter
+		// já estava CONTENDO a rajada e o embed a reabria no canal.
+		if err := b.session.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
 			Type: discordgo.InteractionResponseDeferredMessageUpdate,
-		})
+		}); err != nil {
+			hostLabel := hostKey
+			if h := b.hostByKey(hostKey); h != nil {
+				hostLabel = h.Label
+			}
+			// errSafe obrigatório: o *url.Error de transporte imprime a URL do
+			// callback, que carrega o token da interação. %q no name porque ele
+			// vem do custom_id do botão (texto livre de quem forja o clique):
+			// um "\n" ali forjaria uma linha de log inteira. O verbo não precisa
+			// de %q — só os três do case chegam aqui.
+			log.Printf("ação %s %q: defer falhou, ação NAO executada: %s", verb, name, errSafe(i, err))
+			b.audit(auditEntry{actor: actorName(i), action: verb, host: hostLabel, target: name,
+				result: "⛔ não executado: resposta ao Discord falhou (" + errSafe(i, err) + ")"})
+			return
+		}
 
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancel()
