@@ -3,7 +3,7 @@
 # ---- Build stage ----
 # BUILDPLATFORM/TARGETARCH permitem build multi-arch via buildx. Sem buildx,
 # TARGETARCH cai no arch nativo do host — arm64 nas Oracle Ampere.
-FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS builder
+FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine AS builder
 LABEL authors="the-eduardo"
 
 ARG TARGETOS=linux
